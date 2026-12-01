@@ -133,7 +133,7 @@ export default async function handler(request) {
     if (upstream.status === 404 || upstream.status === 400) {
       return notFound(
         t.toh
-          ? `No plain-text edition of ${t.toh} yet. The translation is at ${SITE}/translation/${t.toh}`
+          ? `No plain-text edition of ${t.toh} yet. Its page is at ${SITE}/translation/${t.toh}`
           : t.site
             ? `No plain-text edition of this page yet. The page is at ${SITE}/${t.site}`
             : "Not found.",
