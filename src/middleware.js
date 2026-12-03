@@ -123,17 +123,20 @@ const WORK_ID_PAGE =
 const TOH_SLUG = /^toh[0-9a-z-]+$/i;
 
 /**
- * AI agents get a 302 to a translation's Markdown edition (returns null to carry on):
+ * AI agents get a 302 to a text's Markdown edition (returns null to carry on):
  *   /translation/<toh>                    -> /translation/<toh>.md (query kept)
  *   /translation/<work id>?toh=<toh>&...  -> /translation/<toh>.md (where passage links /entity/passage/<id>?toh= lead)
- * Only when that Toh has a Markdown edition. Most catalogue pages (texts not yet translated) have none: agents then get
- * the normal page, like everyone else. Nothing else under /translation/ is redirected.
+ * Every Toh page is redirected: a published translation's .md is its stored edition, and a text that is catalogued but not
+ * yet published gets the same information as its page, as Markdown (src/pages/api/md/[...slug].js). A passage link is
+ * redirected only when its text has a stored edition, so the passage is never lost. Nothing else under /translation/ is
+ * redirected.
  */
 async function translationAgentRedirect(request, event) {
   const { pathname, search, searchParams } = request.nextUrl;
   const path = pathname.replace(/\/+$/, "");
   let toh = null;
   let query = search;
+  let passage = false;
   const page = TOH_PAGE.exec(path);
   if (page) {
     toh = page[1].toLowerCase();
@@ -141,10 +144,13 @@ async function translationAgentRedirect(request, event) {
     const param = searchParams.get("toh") || "";
     if (TOH_SLUG.test(param)) toh = param.toLowerCase();
     query = "";
+    passage = true;
   }
   if (!toh || !isAiAgent(request)) return null;
-  const editions = await markdownEditions(event);
-  if (!editions || !editions.has(toh)) return null;
+  if (passage) {
+    const editions = await markdownEditions(event);
+    if (!editions || !editions.has(toh)) return null;
+  }
   const url = request.nextUrl.clone();
   url.pathname = `/translation/${toh}.md`;
   url.search = query;

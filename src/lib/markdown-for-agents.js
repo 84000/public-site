@@ -22,7 +22,9 @@
  *   - so do known AI agents (ChatGPT, Claude, Perplexity, Common Crawl, ...);
  *   - search engine crawlers (Googlebot, Bingbot, ...) always get the HTML page, so search engines see
  *     exactly what readers see (no cloaking).
- * A page with no Markdown edition yet is served as normal (HTML), so a page address never breaks.
+ * A text that is catalogued but not yet published gets the same information as its page, as Markdown (see
+ * src/lib/catalogue-markdown.js). Any other page with no Markdown edition is served as normal (HTML), so a page address
+ * never breaks.
  */
 
 /** AI assistants, AI search indexes and AI training crawlers that are served Markdown on page addresses. */
