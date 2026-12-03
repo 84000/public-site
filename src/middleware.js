@@ -9,8 +9,10 @@ import {
 import {
   acceptsMarkdown,
   linkedPage,
+  markdownEditions,
   markdownNotFound,
   markdownRewriteUrl,
+  pageLinkHeader,
 } from "./lib/markdown-for-agents";
 import {
   agentDiscoveryResponse,
@@ -115,38 +117,62 @@ function isAiAgent(request) {
   return AI_AGENT_UA.test(request.headers.get("user-agent") || "");
 }
 
+const TOH_PAGE = /^\/translation\/(toh[0-9a-z-]+)$/i;
+const WORK_ID_PAGE =
+  /^\/translation\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const TOH_SLUG = /^toh[0-9a-z-]+$/i;
+
 /**
- * AI agents on /translation/<slug> get a 302 to /translation/<slug>.md (query kept). Returns null to carry on.
- * Skips the /translation index and any last segment with a file extension (.md, .pdf, .epub, ...), so no loops.
+ * AI agents get a 302 to a text's Markdown edition (returns null to carry on):
+ *   /translation/<toh>                    -> /translation/<toh>.md (query kept)
+ *   /translation/<work id>?toh=<toh>&...  -> /translation/<toh>.md (where passage links /entity/passage/<id>?toh= lead)
+ * Every Toh page is redirected: a published translation's .md is its stored edition, and a text that is catalogued but not
+ * yet published gets the same information as its page, as Markdown (src/pages/api/md/[...slug].js). A passage link is
+ * redirected only when its text has a stored edition, so the passage is never lost. Nothing else under /translation/ is
+ * redirected.
  */
-function translationAgentRedirect(request) {
-  const { pathname, search } = request.nextUrl;
+async function translationAgentRedirect(request, event) {
+  const { pathname, search, searchParams } = request.nextUrl;
   const path = pathname.replace(/\/+$/, "");
-  if (!path.startsWith("/translation/")) return null;
-  if (/\.[^/]*$/.test(path)) return null;
-  if (!isAiAgent(request)) return null;
+  let toh = null;
+  let query = search;
+  let passage = false;
+  const page = TOH_PAGE.exec(path);
+  if (page) {
+    toh = page[1].toLowerCase();
+  } else if (WORK_ID_PAGE.test(path)) {
+    const param = searchParams.get("toh") || "";
+    if (TOH_SLUG.test(param)) toh = param.toLowerCase();
+    query = "";
+    passage = true;
+  }
+  if (!toh || !isAiAgent(request)) return null;
+  if (passage) {
+    const editions = await markdownEditions(event);
+    if (!editions || !editions.has(toh)) return null;
+  }
   const url = request.nextUrl.clone();
-  url.pathname = `${path}.md`;
-  url.search = search;
+  url.pathname = `/translation/${toh}.md`;
+  url.search = query;
   const response = NextResponse.redirect(url, 302);
   response.headers.set("Vary", AGENT_VARY);
   response.headers.set("Cache-Control", "private, no-store");
   return response;
 }
 
-export function middleware(request) {
-  const redirect = translationAgentRedirect(request);
+export async function middleware(request, event) {
+  const redirect = await translationAgentRedirect(request, event);
   if (redirect) return redirect;
 
   if (!request.nextUrl.pathname.startsWith("/translation/")) {
-    return routeRequest(request);
+    return routeRequest(request, event);
   }
-  const response = routeRequest(request) || NextResponse.next();
+  const response = (await routeRequest(request, event)) || NextResponse.next();
   response.headers.set("Vary", AGENT_VARY);
   return response;
 }
 
-function routeRequest(request) {
+async function routeRequest(request, event) {
   const { pathname } = request.nextUrl;
 
   // Markdown for AI agents: .md addresses, llms.txt, and Accept/user-agent negotiation on page addresses.
@@ -168,10 +194,11 @@ function routeRequest(request) {
   // Translation pages and the home page: same destination as next.config.mjs, plus a Link header for AI agents.
   const page = linkedPage(request);
   if (page) {
+    const editions = page.toh ? await markdownEditions(event) : null;
     const headers = new Headers(request.headers);
     if (page.proxyUserAgent) headers.set("user-agent", PROXY_USER_AGENT);
     const response = NextResponse.rewrite(page.url, { request: { headers } });
-    response.headers.set("Link", page.link);
+    response.headers.set("Link", pageLinkHeader(page.toh, editions));
     return response;
   }
 

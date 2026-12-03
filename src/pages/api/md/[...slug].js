@@ -7,6 +7,11 @@
 // 4.5 MB response cap of serverless functions.
 import { PROXY_USER_AGENT } from "@/lib/proxy-request";
 import { NOT_FOUND_MARKDOWN, SITE_PAGE_PATH } from "@/lib/markdown-for-agents";
+import {
+  catalogueMarkdown,
+  isPublishedPage,
+  readCatalogueEntry,
+} from "@/lib/catalogue-markdown";
 
 export const config = { runtime: "edge" };
 
@@ -47,6 +52,7 @@ function target(slug) {
       type: MARKDOWN,
       canonical,
       toh: first,
+      page: true,
     };
   if (!FILE.test(second)) return null;
   return {
@@ -67,6 +73,79 @@ function notFound(message) {
   });
 }
 
+function fileHeaders(type, canonical, negotiated) {
+  const headers = {
+    "content-type": type,
+    "access-control-allow-origin": "*",
+    "x-content-type-options": "nosniff",
+    // Negotiated answers share their address with the HTML page, so no shared cache may keep them.
+    "cache-control": negotiated
+      ? "private, no-store"
+      : "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+  };
+  if (negotiated) headers.vary = "Accept, User-Agent";
+  if (canonical) headers.link = `<${canonical}>; rel="canonical"`;
+  return headers;
+}
+
+// The Reading Room page of a text, read in full (null if it can't be read in time).
+async function readingRoomPage(toh) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${READING}/translation/${toh}`, {
+      headers: { "user-agent": PROXY_USER_AGENT },
+      signal: controller.signal,
+    });
+    const html = await res.text();
+    return {
+      status: res.status,
+      type: res.headers.get("content-type") || "text/html; charset=utf-8",
+      html,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// A text with no stored Markdown edition. Most are catalogued but not yet published: the answer is the same information
+// as their page, as Markdown (src/lib/catalogue-markdown.js). A published translation whose edition isn't built yet gets
+// its page. A number with no text gets a 404 that doesn't point back to the page (that would lead an agent round in
+// a circle). Returns null to carry on as before.
+async function catalogueAnswer(t, negotiated) {
+  const page = await readingRoomPage(t.toh);
+  if (page && page.status === 200) {
+    const entry = readCatalogueEntry(page.html, t.canonical);
+    if (entry) {
+      return new Response(catalogueMarkdown(entry, t.canonical), {
+        status: 200,
+        headers: fileHeaders(MARKDOWN, t.canonical, negotiated),
+      });
+    }
+    if (negotiated || isPublishedPage(page.html)) {
+      return new Response(page.html, {
+        status: 200,
+        headers: fileHeaders(page.type, t.canonical, negotiated),
+      });
+    }
+    return notFound(
+      `There is no text ${t.toh} in the 84000 catalogue. Every published translation is listed at ${SITE}/llms-full.txt`,
+    );
+  }
+  if (negotiated) return null;
+  if (page && page.status === 404) {
+    return notFound(
+      `There is no text ${t.toh} in the 84000 catalogue. Every published translation is listed at ${SITE}/llms-full.txt`,
+    );
+  }
+  return new Response("Temporarily unavailable.\n", {
+    status: 502,
+    headers: { "content-type": TEXT, "cache-control": "no-store" },
+  });
+}
+
 export default async function handler(request) {
   const url = new URL(request.url);
   // From the middleware the file comes as ?file= (a rewritten request keeps its original path here);
@@ -83,6 +162,10 @@ export default async function handler(request) {
   });
 
   if (!upstream.ok) {
+    if (t.page && (upstream.status === 404 || upstream.status === 400)) {
+      const answer = await catalogueAnswer(t, negotiated);
+      if (answer) return answer;
+    }
     // A page address must never break: if this text has no Markdown edition yet, serve the normal page.
     if (negotiated && t.toh) {
       const page = await fetch(`${READING}/translation/${t.toh}`, {
@@ -133,7 +216,7 @@ export default async function handler(request) {
     if (upstream.status === 404 || upstream.status === 400) {
       return notFound(
         t.toh
-          ? `No plain-text edition of ${t.toh} yet. The translation is at ${SITE}/translation/${t.toh}`
+          ? `No plain-text edition of ${t.toh} yet. Its page is at ${SITE}/translation/${t.toh}`
           : t.site
             ? `No plain-text edition of this page yet. The page is at ${SITE}/${t.site}`
             : "Not found.",
@@ -145,16 +228,8 @@ export default async function handler(request) {
     });
   }
 
-  const headers = {
-    "content-type": t.type,
-    "access-control-allow-origin": "*",
-    "x-content-type-options": "nosniff",
-    // Negotiated answers share their address with the HTML page, so no shared cache may keep them.
-    "cache-control": negotiated
-      ? "private, no-store"
-      : "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
-  };
-  if (negotiated) headers.vary = "Accept, User-Agent";
-  if (t.canonical) headers.link = `<${t.canonical}>; rel="canonical"`;
-  return new Response(upstream.body, { status: 200, headers });
+  return new Response(upstream.body, {
+    status: 200,
+    headers: fileHeaders(t.type, t.canonical, negotiated),
+  });
 }
