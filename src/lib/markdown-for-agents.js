@@ -14,14 +14,17 @@
  *   /post/<name>.md, /about/<name>.md, ...    the plain-text edition of a website page (articles, news, events,
  *                                             people, documents, partnerships, ways to support), from md/site/
  *
- * Every translation page and the home page also send a Link header pointing to these files.
+ * Every translation page and the home page also send a Link header pointing to these files (to a translation's .md only
+ * when that text has one: see markdownEditions).
  *
  * Content negotiation on the normal page address (/translation/toh21, the website pages above, and the home page):
  *   - a request whose Accept header asks for text/markdown gets the Markdown edition;
  *   - so do known AI agents (ChatGPT, Claude, Perplexity, Common Crawl, ...);
  *   - search engine crawlers (Googlebot, Bingbot, ...) always get the HTML page, so search engines see
  *     exactly what readers see (no cloaking).
- * A page with no Markdown edition yet is served as normal (HTML), so a page address never breaks.
+ * A text that is catalogued but not yet published gets the same information as its page, as Markdown (see
+ * src/lib/catalogue-markdown.js). Any other page with no Markdown edition is served as normal (HTML), so a page address
+ * never breaks.
  */
 
 /** AI assistants, AI search indexes and AI training crawlers that are served Markdown on page addresses. */
@@ -105,10 +108,10 @@ const READING_ROOM = "https://reading-room.84000.co";
 const BRAND_SITE = "https://brand.84000.co";
 
 /**
- * Translation pages and the home page carry a Link header (RFC 8288) pointing to the site guide (llms.txt) and the
- * page's Markdown edition. A header set on NextResponse.next() does not reach a page that next.config.mjs proxies to
- * another host, so for these two kinds of page the middleware does the same rewrite itself and sets the header on it.
- * Returns { url, link, proxyUserAgent } or null.
+ * Translation pages and the home page carry a Link header (RFC 8288) pointing to the site guide (llms.txt) and, when
+ * the text has one, the page's Markdown edition. A header set on NextResponse.next() does not reach a page that
+ * next.config.mjs proxies to another host, so for these two kinds of page the middleware does the same rewrite itself
+ * and sets the header on it (see pageLinkHeader). Returns { url, toh, proxyUserAgent } or null.
  */
 export function linkedPage(request) {
   const { pathname, search } = request.nextUrl;
@@ -116,16 +119,84 @@ export function linkedPage(request) {
   if (m) {
     return {
       url: new URL(`${READING_ROOM}${pathname}${search}`),
-      link: `<${SITE}/translation/${m[1]}.md>; rel="alternate"; type="text/markdown", ${LLMS_LINK}`,
+      toh: m[1],
       proxyUserAgent: true,
     };
   }
   if (pathname === "/") {
     const url = new URL(`${BRAND_SITE}/${search}`);
     url.searchParams.set("seed", "true");
-    return { url, link: LLMS_LINK, proxyUserAgent: false };
+    return { url, toh: null, proxyUserAgent: false };
   }
   return null;
+}
+
+/** The Link header for a linked page: the Markdown edition only when the text has one (editions from markdownEditions). */
+export function pageLinkHeader(toh, editions) {
+  if (toh && editions && editions.has(toh)) {
+    return `<${SITE}/translation/${toh}.md>; rel="alternate"; type="text/markdown", ${LLMS_LINK}`;
+  }
+  return LLMS_LINK;
+}
+
+// Which texts have a Markdown edition. Most of the catalogue (texts not yet translated) has none, so nothing may point
+// an agent to a .md without checking this first. The Lamatic flows keep md/_manifest.json in storage up to date: its
+// "versions" object has one key per Toh with a page.md (aliases included). Kept in memory for 10 minutes; while it is
+// being refreshed the previous list is used. If it can't be read, the answer is null and nothing is assumed: no
+// redirect and no Markdown link, so agents get the normal page.
+const STORAGE =
+  process.env.AGENT_TEXT_STORAGE_URL ||
+  "https://api.84000.co/storage/v1/object/public/assets";
+const EDITIONS_URL = `${STORAGE}/md/_manifest.json`;
+const EDITIONS_MAX_AGE = 10 * 60 * 1000;
+const EDITIONS_RETRY = 60 * 1000;
+const EDITIONS_TIMEOUT = 2500;
+let editions = null;
+let editionsAt = 0;
+let editionsTried = 0;
+let editionsLoading = null;
+
+async function readEditions() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EDITIONS_TIMEOUT);
+  try {
+    const res = await fetch(EDITIONS_URL, {
+      headers: { accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!res.ok) return editions;
+    const manifest = await res.json();
+    const versions = manifest && manifest.versions;
+    if (versions && typeof versions === "object" && Object.keys(versions).length) {
+      editions = new Set(Object.keys(versions));
+      editionsAt = Date.now();
+    }
+  } catch {
+    // Keep the previous list (or none).
+  } finally {
+    clearTimeout(timer);
+  }
+  return editions;
+}
+
+/**
+ * Resolves to the Set of Toh slugs (e.g. "toh21") that have a Markdown edition, or null if the list can't be read.
+ * Pass the middleware's event so a background refresh can finish after the response.
+ */
+export async function markdownEditions(event) {
+  const now = Date.now();
+  if (editions && now - editionsAt < EDITIONS_MAX_AGE) return editions;
+  if (!editionsLoading && now - editionsTried >= EDITIONS_RETRY) {
+    editionsTried = now;
+    editionsLoading = readEditions().finally(() => {
+      editionsLoading = null;
+    });
+  }
+  if (editions) {
+    if (editionsLoading && event && typeof event.waitUntil === "function") event.waitUntil(editionsLoading);
+    return editions;
+  }
+  return editionsLoading ? editionsLoading : null;
 }
 
 export const NOT_FOUND_MARKDOWN = `# Page not found

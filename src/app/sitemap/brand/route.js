@@ -16,13 +16,9 @@ export async function GET() {
   const webflowXml = await res.text();
   const rewritten = webflowXml.replaceAll('brand.84000.co', '84000.co');
 
+  // Always XML: Webflow labels its sitemap application/rss+xml, which sitemap readers don't expect.
   const headers = new Headers();
-  const contentType = res.headers.get('Content-Type');
-  if (contentType) {
-    headers.set('Content-Type', contentType);
-  } else {
-    headers.set('Content-Type', 'application/xml');
-  }
+  headers.set('Content-Type', 'application/xml; charset=utf-8');
 
   return new Response(rewritten, { headers });
 }
