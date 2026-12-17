@@ -8,7 +8,9 @@ import {
 } from "./lib/proxy-request";
 import {
   acceptsMarkdown,
+  editionForWork,
   linkedPage,
+  NOT_FOUND_MARKDOWN,
   markdownEditions,
   markdownNotFound,
   markdownRewriteUrl,
@@ -160,7 +162,37 @@ async function translationAgentRedirect(request, event) {
   return response;
 }
 
+const WORK_ID_MD =
+  /^\/translation\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.md$/i;
+
+/**
+ * /translation/<work id>.md -> 301 to /translation/<toh>.md (query kept), the stored edition. A work id with no
+ * edition gets a Markdown 404 here instead of reaching the Reading Room.
+ */
+async function workIdMarkdownRedirect(request, event) {
+  const m = WORK_ID_MD.exec(request.nextUrl.pathname);
+  if (!m) return null;
+  const toh = await editionForWork(m[1], event);
+  if (!toh) {
+    return new NextResponse(NOT_FOUND_MARKDOWN, {
+      status: 404,
+      headers: {
+        "content-type": "text/markdown; charset=utf-8",
+        "cache-control": "public, max-age=60, s-maxage=300",
+      },
+    });
+  }
+  const url = request.nextUrl.clone();
+  url.pathname = `/translation/${toh}.md`;
+  const response = NextResponse.redirect(url, 301);
+  response.headers.set("Cache-Control", "public, max-age=86400");
+  return response;
+}
+
 export async function middleware(request, event) {
+  const workRedirect = await workIdMarkdownRedirect(request, event);
+  if (workRedirect) return workRedirect;
+
   const redirect = await translationAgentRedirect(request, event);
   if (redirect) return redirect;
 
