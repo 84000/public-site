@@ -199,6 +199,71 @@ export async function markdownEditions(event) {
   return editionsLoading ? editionsLoading : null;
 }
 
+// Published works by id, for /translation/<work id>.md. Read from the public catalogue with the publishable key
+// (safe to expose) and kept like the editions list above.
+const API = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://api.84000.co";
+const API_KEY =
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  "sb_publishable_UVdlajRE9ubETJdfrg67oQ_DdS_Tf1T";
+const WORKS_URL = `${API}/rest/v1/public_publications?select=work_uuid,toh&order=toh`;
+let works = null;
+let worksAt = 0;
+let worksTried = 0;
+let worksLoading = null;
+
+async function readWorks() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EDITIONS_TIMEOUT);
+  try {
+    const res = await fetch(WORKS_URL, {
+      headers: { accept: "application/json", apikey: API_KEY },
+      signal: controller.signal,
+    });
+    if (!res.ok) return works;
+    const rows = await res.json();
+    if (Array.isArray(rows) && rows.length) {
+      const map = new Map();
+      for (const { work_uuid: id, toh } of rows) {
+        if (!id || !toh) continue;
+        const key = id.toLowerCase();
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(toh.toLowerCase());
+      }
+      works = map;
+      worksAt = Date.now();
+    }
+  } catch {
+    // Keep the previous map (or none).
+  } finally {
+    clearTimeout(timer);
+  }
+  return works;
+}
+
+/** Resolves to a Map from published work id to its Toh slugs, or null if the catalogue can't be read. */
+export async function publishedWorks(event) {
+  const now = Date.now();
+  if (works && now - worksAt < EDITIONS_MAX_AGE) return works;
+  if (!worksLoading && now - worksTried >= EDITIONS_RETRY) {
+    worksTried = now;
+    worksLoading = readWorks().finally(() => {
+      worksLoading = null;
+    });
+  }
+  if (works) {
+    if (worksLoading && event && typeof event.waitUntil === "function") event.waitUntil(worksLoading);
+    return works;
+  }
+  return worksLoading ? worksLoading : null;
+}
+
+/** The Toh whose Markdown edition stands for a work id, or null when there is none (or it can't be told). */
+export async function editionForWork(workId, event) {
+  const [byId, available] = await Promise.all([publishedWorks(event), markdownEditions(event)]);
+  if (!byId || !available) return null;
+  return (byId.get(workId.toLowerCase()) || []).find((toh) => available.has(toh)) || null;
+}
+
 export const NOT_FOUND_MARKDOWN = `# Page not found
 
 There is no page at this address on 84000.co. It may have moved, or the address may be mistyped.
