@@ -12,10 +12,12 @@ import {
   linkedPage,
   NOT_FOUND_MARKDOWN,
   markdownEditions,
+  markdownFile,
   markdownNotFound,
   markdownRewriteUrl,
   pageLinkHeader,
 } from "./lib/markdown-for-agents";
+import { trackAgentRequest } from "./lib/agent-analytics";
 import {
   agentDiscoveryResponse,
   isAgentDiscoveryPath,
@@ -156,6 +158,7 @@ async function translationAgentRedirect(request, event) {
   const url = request.nextUrl.clone();
   url.pathname = `/translation/${toh}.md`;
   url.search = query;
+  trackAgentRequest(request, event, { file: toh, via: "redirect", outcome: "redirect" });
   const response = NextResponse.redirect(url, 302);
   response.headers.set("Vary", AGENT_VARY);
   response.headers.set("Cache-Control", "private, no-store");
@@ -173,6 +176,11 @@ async function workIdMarkdownRedirect(request, event) {
   const m = WORK_ID_MD.exec(request.nextUrl.pathname);
   if (!m) return null;
   const toh = await editionForWork(m[1], event);
+  trackAgentRequest(request, event, {
+    file: toh || "",
+    via: "md_url",
+    outcome: toh ? "redirect" : "not_found",
+  });
   if (!toh) {
     return new NextResponse(NOT_FOUND_MARKDOWN, {
       status: 404,
@@ -211,11 +219,21 @@ async function routeRequest(request, event) {
   // Runs first, because the proxy step below replaces the visitor's user agent.
   const markdown = markdownRewriteUrl(request);
   if (markdown) {
+    const target = markdownFile(request);
+    trackAgentRequest(request, event, {
+      file: target.file,
+      via: !target.negotiated
+        ? "md_url"
+        : acceptsMarkdown(request)
+          ? "accept_header"
+          : "user_agent",
+    });
     return NextResponse.rewrite(markdown);
   }
 
   // Agent discovery files (Agent Skills index and skill, AI catalog). Other /.well-known/ paths still go to the Reading Room.
   if (isAgentDiscoveryPath(pathname)) {
+    trackAgentRequest(request, event, { file: "discovery", via: "discovery" });
     return agentDiscoveryResponse(pathname);
   }
 
