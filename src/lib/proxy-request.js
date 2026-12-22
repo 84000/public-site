@@ -1,5 +1,14 @@
 export const PROXY_USER_AGENT = "84000-vercel-proxy";
 
+/** Site search, served by the Reading Room app: results page, widget script, API (see next.config.mjs). */
+const SITE_SEARCH_PATHS = new Set([
+  "/search",
+  "/zh-tw/search",
+  "/site-search.js",
+  "/api/site-search",
+  "/api/site-search/log",
+]);
+
 /** Paths rewritten to reading-room.84000.co (see next.config.mjs). */
 function isReadingRoomProxiedPath(pathname) {
   return (
@@ -19,7 +28,8 @@ function isReadingRoomProxiedPath(pathname) {
     pathname.startsWith("/entity/") ||
     pathname === "/api/feedback" ||
     pathname === "/api/og" ||
-    pathname.startsWith("/.well-known/")
+    pathname.startsWith("/.well-known/") ||
+    SITE_SEARCH_PATHS.has(pathname)
   );
 }
 
@@ -29,7 +39,7 @@ function isReadingRoomProxiedPath(pathname) {
  */
 export function isBrandProxiedPath(pathname) {
   const path = pathname.replace(/^\//, "");
-  if (!path) {
+  if (!path || SITE_SEARCH_PATHS.has(pathname)) {
     return false;
   }
 

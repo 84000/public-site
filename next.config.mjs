@@ -509,6 +509,12 @@ const READING_PAGE_REWRITES = [
   ["/entity/:type/:slug", `${HOSTS.READING}/translation/entity/:type/:slug`],
   ["/api/feedback", `${HOSTS.READING}/api/feedback`],
   ["/api/og", `${HOSTS.READING}/api/og`],
+  // Site search (until the cut-over): the results page, the widget's script and its API.
+  ["/search", `${HOSTS.READING}/search`],
+  ["/zh-tw/search", `${HOSTS.READING}/zh-tw/search`],
+  ["/site-search.js", `${HOSTS.READING}/site-search.js`],
+  ["/api/site-search", `${HOSTS.READING}/api/site-search`],
+  ["/api/site-search/log", `${HOSTS.READING}/api/site-search/log`],
 ];
 
 /** @type {[string, string][]} */

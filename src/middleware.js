@@ -289,6 +289,7 @@ export const config = {
     "/entity/:type/:slug",
     "/api/feedback",
     "/api/og",
+    "/api/site-search/:path*",
     "/.well-known/:path*",
     "/:path((?!translation/|canon$|canon/|curated-collection|reading-room|glossary/|public|assets|images|api|sitemap-0.xml|sitemap.xml|sitemap/|_next/|\\.well-known/|translation-redirect/|source-redirect/|pdf-redirect/|epub-redirect/|source/).*)",
   ],
